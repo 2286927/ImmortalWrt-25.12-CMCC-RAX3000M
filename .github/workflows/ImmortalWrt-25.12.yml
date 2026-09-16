@@ -381,36 +381,6 @@ jobs:
           find staging_dir/toolchain-*/stamp -type f -exec touch {} + 2>/dev/null || true
           find build_dir/host -name ".prepared*" -exec touch {} + 2>/dev/null || true
 
-      - name: 恢复 ccache 缓存
-        uses: actions/cache@v5
-        with:
-          path: ~/.cache/ccache
-          key: ${{ env.REPO_PATH }}-${{ env.REPO_BRANCH }}-${{ env.DEVICE_MODEL }}-ccache-${{ github.run_id }}
-          restore-keys: |
-            ${{ env.REPO_PATH }}-${{ env.REPO_BRANCH }}-${{ env.DEVICE_MODEL }}-ccache-
-
-      - name: 验证 ccache 缓存
-        run: |
-          # 1. 检查目录是否存在且有内容
-          if [ -d ~/.cache/ccache ]; then
-            echo "缓存目录存在 ✓"
-          else
-            echo "缓存目录不存在（首次运行正常）"
-            exit 0
-          fi
-
-          # 2. 显示总大小
-          du -sh ~/.cache/ccache || echo "无法读取大小"
-
-          # 3. 显示前几个大文件/子目录
-          du -h --max-depth=1 ~/.cache/ccache 2>/dev/null | sort -hr | head -n 8 || true
-
-          # 4. ccache 自己统计的大小
-          ccache -s | grep "Cache size" || echo "ccache 未运行"
-
-          # 5. 随机检查一个典型文件
-          find ~/.cache/ccache -type f -name "*.o" -print -quit | xargs -I {} ls -lh {} 2>/dev/null || echo "无 .o 文件（首次编译正常）"
-
       - name: 获取源码提交 SHA
         run: |
           if [ -f last_checked_sha.txt ]; then
@@ -561,23 +531,11 @@ jobs:
           cd openwrt
           make defconfig
 
-      - name: 启用 ccache
+      - name: 禁用 ccache（已剔除 ccache 链路）
         run: |
           cd "$GITHUB_WORKSPACE/openwrt"
-
-          echo "=== 启用原生 ccache 支持（CONFIG_CCACHE） ==="
-          # 清理配置中可能残留的 ccache 项，统一由本步骤写入
           sed -i '/^CONFIG_CCACHE=/d;/^CONFIG_CCACHE_DIR=/d' .config
-          { echo 'CONFIG_CCACHE=y'; echo 'CONFIG_CCACHE_DIR="/home/runner/.cache/ccache"'; } >> .config
-
-          # 提升 ccache 容量上限（默认 5G，降低工具链与软件包对象互相淘汰的概率）
-          mkdir -p ~/.config/ccache
-          echo "max_size = 6G" > ~/.config/ccache/ccache.conf
-
-          echo "=== 当前 ccache 配置 ==="
-          grep -n "CONFIG_CCACHE" .config || echo "❌ ccache 配置写入失败"
-          echo "=== defconfig 后写入确认 ==="
-          grep -E "^CONFIG_CCACHE" .config || echo "❌ ccache 配置写入失败"
+          if grep -q "^CONFIG_CCACHE" .config; then echo "❌ CONFIG_CCACHE 未清除"; exit 1; else echo "✅ CONFIG_CCACHE 已清除"; fi
 
 
       - name: 下载源码包
@@ -717,14 +675,6 @@ jobs:
           echo "status=success" >> $GITHUB_OUTPUT
           echo "FILE_DATE=_$(date +"%Y%m%d%H%M")" >> $GITHUB_ENV
           echo "✅ 编译成功！"
-
-      - name: 查看 ccache 命中率和缓存大小
-        run: |
-          echo "=== ccache 统计信息 ==="
-          ccache -s || true
-
-          echo "=== ccache 目录大小 ==="
-          du -sh ~/.cache/ccache || true
 
       - name: 上传编译日志
         if: failure()
@@ -996,7 +946,6 @@ jobs:
             "${{ env.REPO_PATH }}-${{ env.REPO_BRANCH }}-${{ env.DEVICE_MODEL }}-last-build-sha" \
             "${{ env.REPO_PATH }}-${{ env.REPO_BRANCH }}-${{ env.DEVICE_MODEL }}-last-checked-sha" \
             "${{ env.REPO_PATH }}-${{ env.REPO_BRANCH }}-${{ env.DEVICE_MODEL }}-disk-growth" \
-            "${{ env.REPO_PATH }}-${{ env.REPO_BRANCH }}-${{ env.DEVICE_MODEL }}-ccache"
           do
             echo "尝试删除缓存: $key"
             gh cache delete "$key" --repo ${{ github.repository }} || echo "缓存 $key 不存在，跳过"
@@ -1019,13 +968,6 @@ jobs:
         with:
           path: openwrt/disk-growth.txt
           key: ${{ env.REPO_PATH }}-${{ env.REPO_BRANCH }}-${{ env.DEVICE_MODEL }}-disk-growth
-
-      - name: 保存 ccache 缓存
-        if: steps.compile.outputs.status == 'success'
-        uses: actions/cache@v5
-        with:
-          path: ~/.cache/ccache
-          key: ${{ env.REPO_PATH }}-${{ env.REPO_BRANCH }}-${{ env.DEVICE_MODEL }}-ccache
 
       - name: 清理旧 Releases
         if: steps.tag.outputs.status == 'success'
