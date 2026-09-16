@@ -46,6 +46,50 @@ else
     echo "⚠️  未找到 config_generate，跳过 IP/主机名修改"
 fi
 
+# ── 1c. 单网口设备（OCTOPUS 晶晨盒子）网络/防火墙定制 ──────────
+# 仅 OCTOPUS 生效（其他线零影响）：单网口当 DHCP 客户端/旁路由
+#   network：删除 lan，wan=eth0 DHCP，wan6=@wan DHCPv6
+#   firewall：单 lan 域全 ACCEPT（wan/wan6 均归 lan 域，无 wan zone/masq/flow-offload）
+if [[ "${DEVICE_MODEL:-}" == "octopus" ]]; then
+    echo ">>> 单网口设备定制（OCTOPUS）：写入 files/etc/config/{network,firewall}"
+    mkdir -p files/etc/config
+    cat > files/etc/config/network <<'SINGLE_NET_EOF'
+config interface 'loopback'
+	option device 'lo'
+	option proto 'static'
+	option ipaddr '127.0.0.1'
+	option netmask '255.0.0.0'
+
+config globals 'globals'
+	option packet_steering '1'
+
+config interface 'wan'
+	option device 'eth0'
+	option proto 'dhcp'
+
+config interface 'wan6'
+	option device '@wan'
+	option proto 'dhcpv6'
+	option reqaddress 'try'
+	option reqprefix 'auto'
+SINGLE_NET_EOF
+    cat > files/etc/config/firewall <<'SINGLE_FW_EOF'
+config defaults
+	option input 'ACCEPT'
+	option output 'ACCEPT'
+	option forward 'ACCEPT'
+
+config zone
+	option name 'lan'
+	list network 'wan'
+	list network 'wan6'
+	option input 'ACCEPT'
+	option output 'ACCEPT'
+	option forward 'ACCEPT'
+SINGLE_FW_EOF
+    echo ">>> 单网口定制完成（lan 已移除，wan/wan6 归 lan 域）"
+fi
+
 # ── 2. 第三方软件包导入 + 官方自动去重 ─────────────────────────
 SYNC_SH="$GITHUB_WORKSPACE/scripts/common/package-sync.sh"
 [ -f "$SYNC_SH" ] || SYNC_SH="$MYDIR/../common/package-sync.sh"
@@ -58,6 +102,9 @@ else
 fi
 
 # ── 3. 值守式升级（GitHub Releases 固定 URL 自动检查）────────────
+# 多设备仓库：AUTOUPDATE_PREFIX 由各 workflow env 注入（缺省保持 v2.1 RAX3000M 行为）
+AUTOUPDATE_PREFIX="${AUTOUPDATE_PREFIX:-autoupdate-RAX3000M-25.12}"
+
 AUTOUPTATE_SRC="$MYDIR/../common/autoupdate.sh"
 
 if [ -f "$AUTOUPTATE_SRC" ]; then
@@ -70,7 +117,7 @@ if [ -f "$AUTOUPTATE_SRC" ]; then
 config main 'main'
 	option enabled '1'
 	option base_url '$GH_BASE'
-	option prefix 'autoupdate-RAX3000M-25.12'
+	option prefix '${AUTOUPDATE_PREFIX}'
 	option notify_url ''
 	option auto_apply '0'
 	option mirror 'auto'
@@ -82,7 +129,7 @@ EOF
         echo "40 4 * * * /usr/bin/rax-autoupdate check" >> files/etc/crontabs/root
     fi
 
-    echo ">>> 值守升级注入完成: prefix=autoupdate-RAX3000M-25.12 run_id=$(cat files/etc/autoupdate.build 2>/dev/null)"
+    echo ">>> 值守升级注入完成: prefix=${AUTOUPDATE_PREFIX} run_id=$(cat files/etc/autoupdate.build 2>/dev/null)"
 else
     echo "⚠️  未找到 autoupdate.sh，跳过值守升级注入"
 fi

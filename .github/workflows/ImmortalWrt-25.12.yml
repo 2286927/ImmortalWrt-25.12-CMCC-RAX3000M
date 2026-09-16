@@ -107,6 +107,7 @@ env:
   UPLOAD_ALL_FILES: ${{ github.event.inputs.upload_all_files || 'false' }}
   LAN_IP: '172.16.7.1'
   LAN_HOSTNAME: 'CMCC-RAX3000M'
+  AUTOUPDATE_PREFIX: autoupdate-RAX3000M-25.12
 
 jobs:
   check-source-updates:
@@ -354,6 +355,31 @@ jobs:
           key: ${{ env.DL_CACHE_KEY }}
           restore-keys: |
             dl-${{ env.REPO_BRANCH }}-
+
+      - name: 恢复 toolchain 缓存
+        id: cache-toolchain
+        uses: actions/cache@v5
+        with:
+          path: |
+            openwrt/staging_dir/host
+            openwrt/staging_dir/hostcc
+            openwrt/staging_dir/toolchain-*
+            openwrt/build_dir/host
+          key: tc-${{ env.REPO_BRANCH }}-mediatek-filogic-${{ hashFiles('openwrt/toolchain/**/Makefile', 'openwrt/tools/**/Makefile', 'openwrt/include/*.mk') }}
+          restore-keys: |
+            tc-${{ env.REPO_BRANCH }}-mediatek-filogic-
+
+      - name: 修正 toolchain 时间戳（缓存命中时跳过工具链重编）
+        if: steps.cache-toolchain.outputs.cache-hit == 'true'
+        working-directory: openwrt
+        run: |
+          touch staging_dir/host/.prepared 2>/dev/null || true
+          touch staging_dir/host/.prereq-build 2>/dev/null || true
+          find staging_dir/host/stamp -type f -exec touch {} + 2>/dev/null || true
+          find staging_dir/toolchain-* -name ".prepared*" -exec touch {} + 2>/dev/null || true
+          find staging_dir/toolchain-* -name ".configured" -exec touch {} + 2>/dev/null || true
+          find staging_dir/toolchain-*/stamp -type f -exec touch {} + 2>/dev/null || true
+          find build_dir/host -name ".prepared*" -exec touch {} + 2>/dev/null || true
 
       - name: 恢复 ccache 缓存
         uses: actions/cache@v5
@@ -800,8 +826,10 @@ jobs:
             echo "❌ 未找到 sysupgrade 镜像，无法生成值守升级资产"
             exit 1
           fi
-          cp "$SYSUPGRADE_FILE" "$FIRMWARE/${PREFIX}-sysupgrade.itb"
-          ( cd "$FIRMWARE" && sha256sum "${PREFIX}-sysupgrade.itb" > "${PREFIX}-sysupgrade.itb.sha256" )
+          SYSUPGRADE_EXT="${SYSUPGRADE_FILE##*.}"
+          cp "$SYSUPGRADE_FILE" "$FIRMWARE/${PREFIX}-sysupgrade.${SYSUPGRADE_EXT}"
+          ( cd "$FIRMWARE" && sha256sum "${PREFIX}-sysupgrade.${SYSUPGRADE_EXT}" > "${PREFIX}-sysupgrade.${SYSUPGRADE_EXT}.sha256" )
+          echo "SYSUPGRADE_ASSET=${PREFIX}-sysupgrade.${SYSUPGRADE_EXT}" >> "$GITHUB_ENV"
           {
             echo "RUN_ID=${{ github.run_id }}"
             echo "BUILD=${{ env.FIRMWARE_VERSION }}${{ env.FILE_DATE }}"
@@ -851,7 +879,7 @@ jobs:
             echo "设备型号: $DEVICE_MODEL"
             echo "编译时间: $(date +'%Y-%m-%d %H:%M %Z')"
             echo "后台地址: ${LAN_IP} 或 http://${LAN_HOSTNAME}.lan/"
-            echo "值守升级固定地址: https://github.com/${{ github.repository }}/releases/latest/download/autoupdate-RAX3000M-25.12-sysupgrade.itb"
+            echo "值守升级固定地址: https://github.com/${{ github.repository }}/releases/latest/download/${SYSUPGRADE_ASSET}"
             echo "源代码仓库: $REPO_URL"
             echo "源仓库分支: $REPO_BRANCH"
             echo "源仓库提交: [查看编译时提交]($SOURCE_COMMIT_URL)"
